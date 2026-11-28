@@ -236,7 +236,7 @@ export function Esp32LightTestConsole() {
         setCopiedType("ino");
         window.setTimeout(() => setCopiedType("none"), 1800);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, [arduinoCode]);
 
   const handleCopyEsp32Json = useCallback(() => {
@@ -255,7 +255,7 @@ export function Esp32LightTestConsole() {
         setCopiedType("json");
         window.setTimeout(() => setCopiedType("none"), 1800);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, [payload.ledValues, payload.packetId, selectedMailbox]);
 
   // =========================================================================
@@ -542,20 +542,22 @@ export function Esp32LightTestConsole() {
         <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tracking-[0.14em]">
           <span
             title={getLightSocketServerUrl()}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${socketStatus === "connected"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+              socketStatus === "connected"
                 ? "border-[#4ADE80]/45 bg-[#4ADE80]/10 text-[#86EFAC]"
                 : socketStatus === "connecting"
                   ? "border-[#FDBA74]/45 bg-[#FB923C]/12 text-[#FDBA74]"
                   : "border-rose-400/40 bg-rose-500/10 text-rose-300"
-              }`}
+            }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${socketStatus === "connected"
+              className={`h-1.5 w-1.5 rounded-full ${
+                socketStatus === "connected"
                   ? "animate-dot-pulse bg-[#4ADE80]"
                   : socketStatus === "connecting"
                     ? "animate-dot-pulse bg-[#FB923C]"
                     : "bg-rose-400"
-                }`}
+              }`}
             />
             {socketStatus === "connected"
               ? "SOCKET // 已連線"
@@ -565,16 +567,18 @@ export function Esp32LightTestConsole() {
           </span>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${hasLiveLetterData
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+              hasLiveLetterData
                 ? "border-[#4ADE80]/45 bg-[#4ADE80]/10 text-[#86EFAC]"
                 : "border-white/15 bg-white/[0.04] text-white/60"
-              }`}
+            }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${hasLiveLetterData
+              className={`h-1.5 w-1.5 rounded-full ${
+                hasLiveLetterData
                   ? "animate-dot-pulse bg-[#4ADE80]"
                   : "bg-white/40"
-                }`}
+              }`}
             />
             {hasLiveLetterData
               ? `已接收主頁光訊 · ${payload.packetId}`
@@ -618,20 +622,22 @@ export function Esp32LightTestConsole() {
             <button
               type="button"
               onClick={() => setLayoutMode("elevation")}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${layoutMode === "elevation"
+              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${
+                layoutMode === "elevation"
                   ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                   : "border-white/15 text-white/55 hover:text-white"
-                }`}
+              }`}
             >
               實體立面位置
             </button>
             <button
               type="button"
               onClick={() => setLayoutMode("linear")}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${layoutMode === "linear"
+              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${
+                layoutMode === "linear"
                   ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                   : "border-white/15 text-white/55 hover:text-white"
-                }`}
+              }`}
             >
               水平一直排
             </button>
@@ -718,12 +724,13 @@ export function Esp32LightTestConsole() {
               </div>
               {lastEmitFeedback.text && (
                 <p
-                  className={`font-mono text-[10.5px] leading-relaxed tracking-[0.06em] ${lastEmitFeedback.kind === "ok"
+                  className={`font-mono text-[10.5px] leading-relaxed tracking-[0.06em] ${
+                    lastEmitFeedback.kind === "ok"
                       ? "text-[#86EFAC]"
                       : lastEmitFeedback.kind === "error"
                         ? "text-rose-300"
                         : "text-white/65"
-                    }`}
+                  }`}
                 >
                   {lastEmitFeedback.text}
                 </p>
@@ -746,10 +753,11 @@ export function Esp32LightTestConsole() {
                       key={mb}
                       type="button"
                       onClick={() => setSelectedMailbox(mb)}
-                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border py-2 transition-all ${isSel
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border py-2 transition-all ${
+                        isSel
                           ? "border-[#FB923C] bg-[#FB923C]/20 text-[#FDBA74] shadow-[0_0_16px_rgba(251,146,60,0.22)]"
                           : "border-white/12 bg-white/[0.03] text-white/65 hover:border-white/30 hover:text-white"
-                        }`}
+                      }`}
                     >
                       <span className="text-xs font-medium tracking-[0.06em]">
                         郵筒 {mb}
@@ -788,10 +796,11 @@ export function Esp32LightTestConsole() {
                 <button
                   type="button"
                   onClick={() => setShowCppCode((v) => !v)}
-                  className={`cursor-pointer rounded-full border px-3 py-1 font-mono text-[10.5px] tracking-[0.08em] transition-colors ${showCppCode
+                  className={`cursor-pointer rounded-full border px-3 py-1 font-mono text-[10.5px] tracking-[0.08em] transition-colors ${
+                    showCppCode
                       ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                       : "border-white/18 bg-white/[0.04] text-white/75 hover:border-[#FDBA74]/50 hover:text-[#FDBA74]"
-                    }`}
+                  }`}
                 >
                   {showCppCode ? "隱藏 Arduino C++" : "檢視 Arduino C++ (.ino)"}
                 </button>
@@ -812,7 +821,8 @@ export function Esp32LightTestConsole() {
                   >
                     <div
                       style={{ height: `${pct}%` }}
-                      className={`w-full rounded-t-[2px] transition-all duration-200 ${val <= 10
+                      className={`w-full rounded-t-[2px] transition-all duration-200 ${
+                        val <= 10
                           ? "bg-white/10"
                           : isTgt
                             ? "bg-[#FB923C]"
@@ -821,7 +831,7 @@ export function Esp32LightTestConsole() {
                               : spec.kind === "orange-box"
                                 ? "bg-[#FDBA74]/80"
                                 : "bg-[#F3D98B]/60"
-                        }`}
+                      }`}
                     />
                   </div>
                 );
