@@ -1,9 +1,9 @@
 // ============================================================================
-// 03_Animations.ino - 燈光狀態機、常態輕微燈流 (2~50 PWM) 與 30-CH 光訊特效
+// 03_Animations.ino - 燈光狀態機、常態輕微燈流 (0~100 PWM 含低亮補償) 與 30-CH 光訊特效
 //
 // 狀態總覽：
 //   1. STATE_BOOT_TEST_9S  : (可選) 開機 9 秒逐一點亮再熄滅自檢（ENABLE_BOOT_TEST_9S）
-//   2. STATE_AMBIENT_FLOW  : 裝置常態輕微 fade-in / fade-out 燈流（亮度 2 ~ 50 PWM）
+//   2. STATE_AMBIENT_FLOW  : 裝置常態輕微 fade-in / fade-out 燈流（0 ~ 100 PWM + Gamma 2.4）
 //   3. STATE_MESSAGE_FLOW  : 收到 Socket.IO 'esp-msg' 後執行的 30 道取樣光訊燈流
 //                            （1:1 對應 /esp32-test 模擬器：3 趟重疊光流 -> 目標郵筒
 //                             呼吸 -> 平滑交融回常態燈流）
@@ -25,7 +25,9 @@ static uint8_t  msgTargetChannelIdx  = MAILBOX_CH[0]; // 6, 9, 17, 23, 27
 static uint32_t msgTriggerMs         = 0;
 
 // ----------------------------------------------------------------------------
-// 輔助：計算單一通道在常態燈流下的目標亮度（嚴格落在 AMBIENT_MIN_PWM..AMBIENT_MAX_PWM）
+// 輔助：計算單一通道在常態燈流下的目標亮度（0 ~ 100 PWM，含人眼 Gamma 補償）
+//   - 人眼對 0~10 PWM 的亮度跳變極敏感，透過 Gamma 2.4 對數補償讓光線在低亮區
+//     變化更緩慢細膩，並搭配 02_HardwarePWM 的 12-bit 高解析脈寬消除階梯感。
 // ----------------------------------------------------------------------------
 static float evalAmbientChannelPwm(uint8_t ch, uint32_t elapsedMs) {
   const float posNorm = (float)ch / (float)(NUM_LEDS - 1); // 0.0 .. 1.0
@@ -42,25 +44,27 @@ static float evalAmbientChannelPwm(uint8_t ch, uint32_t elapsedMs) {
     + posNorm * 0.85f * TWO_PI;
   const float wave2 = 0.5f + 0.5f * cosf(phase2); // 0.0 .. 1.0
 
-  // 柔和混合並做平滑 S-curve 曲線修飾（fade-in / fade-out 更絲滑）
-  float mix = 0.68f * wave1 + 0.32f * wave2;
-  mix = mix * mix * (3.0f - 2.0f * mix);
+  // 先做 S-curve 平滑視覺亮度 (0.0 .. 1.0)，再套用人眼 Gamma 補償轉成實際 PWM 佔空比
+  float perceptual = 0.68f * wave1 + 0.32f * wave2;
+  perceptual = perceptual * perceptual * (3.0f - 2.0f * perceptual);
+
+  float compensated = powf(constrain(perceptual, 0.0f, 1.0f), AMBIENT_GAMMA);
 
   const float span = (float)(AMBIENT_MAX_PWM - AMBIENT_MIN_PWM);
-  return (float)AMBIENT_MIN_PWM + mix * span;
+  return (float)AMBIENT_MIN_PWM + compensated * span;
 }
 
 // ============================================================================
-// Function 1：裝置常態輕微燈流特效（fade-in / fade-out，亮度浮動於 2 ~ 50）
+// Function 1：裝置常態輕微燈流特效（fade-in / fade-out，亮度浮動於 0 ~ 100）
 // ============================================================================
 void updateAmbientLightFlow(uint32_t nowMs) {
   const uint32_t elapsedMs = nowMs - ambientStartMs;
   for (uint8_t ch = 0; ch < NUM_LEDS; ch++) {
     float pwmF = evalAmbientChannelPwm(ch, elapsedMs);
-    uint8_t pwm = (uint8_t)lroundf(
+    setLedPwmFloat(
+      ch,
       constrain(pwmF, (float)AMBIENT_MIN_PWM, (float)AMBIENT_MAX_PWM)
     );
-    setLedPwm(ch, pwm);
   }
 }
 
@@ -176,14 +180,14 @@ static bool updateMessageLightFlow(uint32_t nowMs) {
 
     float msgPwm = constrain(outNorm, 0.0f, 1.0f) * 255.0f;
 
-    // 若處於結尾淡出期，平滑過渡至常態燈流（2~50 PWM）
+    // 若處於結尾淡出期，平滑過渡至常態燈流（0~100 PWM 含 Gamma 補償）
     float finalPwm = msgPwm;
     if (returnBlend > 0.0f) {
       float ambPwm = evalAmbientChannelPwm(ch, ambientElapsedMs);
       finalPwm = msgPwm * (1.0f - returnBlend) + ambPwm * returnBlend;
     }
 
-    setLedPwm(ch, (uint8_t)lroundf(constrain(finalPwm, 0.0f, 255.0f)));
+    setLedPwmFloat(ch, constrain(finalPwm, 0.0f, 255.0f));
   }
 
   return true;

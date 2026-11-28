@@ -90,9 +90,10 @@ static const uint8_t  BOOT_TOTAL_STEPS        = NUM_LEDS * 2;                   
 static const uint32_t BOOT_STEP_DURATION_MS   = BOOT_CYCLE_DURATION_MS / BOOT_TOTAL_STEPS; // 150ms
 static const uint8_t  BOOT_TEST_ON_PWM        = 120;
 
-// 常態輕微燈流特效參數（亮度平滑浮動於 2 ~ 50 PWM）
-static const uint8_t  AMBIENT_MIN_PWM          = 2;
-static const uint8_t  AMBIENT_MAX_PWM          = 50;
+// 常態輕微燈流特效參數（亮度浮動於 0 ~ 100 PWM，含人眼 Gamma 補償柔化 0~10 低亮區）
+static const uint8_t  AMBIENT_MIN_PWM          = 0;
+static const uint8_t  AMBIENT_MAX_PWM          = 100;
+static const float    AMBIENT_GAMMA            = 2.4f;     // 人眼對數視覺補償（2.2~2.6，越大 0~10 過渡越細膩緩慢）
 static const float    AMBIENT_WAVE1_PERIOD_MS  = 11000.0f; // 主光流緩慢漂移週期 (11s)
 static const float    AMBIENT_WAVE2_PERIOD_MS  = 17300.0f; // 次波有機呼吸週期 (17.3s)
 static const float    AMBIENT_SPATIAL_CYCLES   = 1.65f;    // 橫跨 30 燈的溫柔波峰數

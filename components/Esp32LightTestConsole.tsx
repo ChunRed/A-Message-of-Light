@@ -23,6 +23,12 @@ import {
   generateArduinoEsp32Code,
   NUM_CHANNELS,
 } from "@/lib/esp32-firmware-engine";
+import {
+  emitClientLightMessageWithAck,
+  getLightSocketServerUrl,
+  LightSocketStatus,
+  subscribeLightSocketStatus,
+} from "@/lib/light-socket-client";
 
 type LayoutMode = "elevation" | "linear";
 
@@ -79,6 +85,12 @@ export function Esp32LightTestConsole() {
   const [statusLabel, setStatusLabel] = useState<string>("待機中（按下觸發開始 3 次燈流）");
   const [showCppCode, setShowCppCode] = useState<boolean>(false);
   const [copiedType, setCopiedType] = useState<"none" | "ino" | "json">("none");
+  const [socketStatus, setSocketStatus] = useState<LightSocketStatus>("disconnected");
+  const [isEmittingSocket, setIsEmittingSocket] = useState<boolean>(false);
+  const [lastEmitFeedback, setLastEmitFeedback] = useState<{
+    kind: "idle" | "ok" | "error";
+    text: string;
+  }>({ kind: "idle", text: "" });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
@@ -141,6 +153,11 @@ export function Esp32LightTestConsole() {
     };
   }, [flashToast]);
 
+  // Subscribe to live Socket.IO connection status on `/esp32-test`
+  useEffect(() => {
+    return subscribeLightSocketStatus(setSocketStatus);
+  }, []);
+
   const handleTrigger = useCallback(() => {
     esp32LoadPacket(fwRef.current, payload.ledValues, selectedMailbox);
     esp32Trigger(fwRef.current, performance.now());
@@ -161,6 +178,52 @@ export function Esp32LightTestConsole() {
     flashToast("已生成高對比 30-CH 測試波形");
   }, [flashToast, selectedMailbox]);
 
+  const sendSamplesOverSocket = useCallback(
+    async (ledValues: number[], mailbox: MailboxNumber, sourceLabel: string) => {
+      setIsEmittingSocket(true);
+      setLastEmitFeedback({
+        kind: "idle",
+        text: `正在透過 Socket.IO 送出 client-msg（郵筒 #${mailbox}）⋯`,
+      });
+
+      const res = await emitClientLightMessageWithAck(ledValues, mailbox);
+      setIsEmittingSocket(false);
+
+      const chNum = MAILBOX_LED_CHANNEL_MAP[mailbox] + 1;
+      if (res.ok) {
+        const okMsg = `✓ ${sourceLabel}已送出 client-msg → Server 已轉發 esp-msg（郵筒 #${mailbox} / CH.${String(
+          chNum
+        ).padStart(2, "0")}）`;
+        setLastEmitFeedback({ kind: "ok", text: okMsg });
+        flashToast(okMsg);
+      } else {
+        const errMsg = `✕ 發送失敗：${res.error || "未知錯誤"}`;
+        setLastEmitFeedback({ kind: "error", text: errMsg });
+        flashToast(errMsg);
+      }
+    },
+    [flashToast]
+  );
+
+  const handleEmitRandomSocketMsg = useCallback(() => {
+    const next = createDemoEsp32Payload(selectedMailbox);
+    setPayload(next);
+    setHasLiveLetterData(false);
+    esp32LoadPacket(fwRef.current, next.ledValues, selectedMailbox);
+    esp32Trigger(fwRef.current, performance.now());
+    setIsRunning(true);
+    setStatusLabel("燈流第 1 / 3 輪流動中⋯");
+    void sendSamplesOverSocket(next.ledValues, selectedMailbox, "隨機取樣");
+  }, [selectedMailbox, sendSamplesOverSocket]);
+
+  const handleEmitCurrentSocketMsg = useCallback(() => {
+    esp32LoadPacket(fwRef.current, payload.ledValues, selectedMailbox);
+    esp32Trigger(fwRef.current, performance.now());
+    setIsRunning(true);
+    setStatusLabel("燈流第 1 / 3 輪流動中⋯");
+    void sendSamplesOverSocket(payload.ledValues, selectedMailbox, "目前波形");
+  }, [payload.ledValues, selectedMailbox, sendSamplesOverSocket]);
+
   const arduinoCode = useMemo(
     () => generateArduinoEsp32Code(payload.ledValues, selectedMailbox),
     [payload.ledValues, selectedMailbox]
@@ -173,7 +236,7 @@ export function Esp32LightTestConsole() {
         setCopiedType("ino");
         window.setTimeout(() => setCopiedType("none"), 1800);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [arduinoCode]);
 
   const handleCopyEsp32Json = useCallback(() => {
@@ -192,7 +255,7 @@ export function Esp32LightTestConsole() {
         setCopiedType("json");
         window.setTimeout(() => setCopiedType("none"), 1800);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [payload.ledValues, payload.packetId, selectedMailbox]);
 
   // =========================================================================
@@ -476,20 +539,42 @@ export function Esp32LightTestConsole() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em]">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tracking-[0.14em]">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-              hasLiveLetterData
+            title={getLightSocketServerUrl()}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${socketStatus === "connected"
                 ? "border-[#4ADE80]/45 bg-[#4ADE80]/10 text-[#86EFAC]"
-                : "border-white/15 bg-white/[0.04] text-white/60"
-            }`}
+                : socketStatus === "connecting"
+                  ? "border-[#FDBA74]/45 bg-[#FB923C]/12 text-[#FDBA74]"
+                  : "border-rose-400/40 bg-rose-500/10 text-rose-300"
+              }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                hasLiveLetterData
+              className={`h-1.5 w-1.5 rounded-full ${socketStatus === "connected"
+                  ? "animate-dot-pulse bg-[#4ADE80]"
+                  : socketStatus === "connecting"
+                    ? "animate-dot-pulse bg-[#FB923C]"
+                    : "bg-rose-400"
+                }`}
+            />
+            {socketStatus === "connected"
+              ? "SOCKET // 已連線"
+              : socketStatus === "connecting"
+                ? "SOCKET // 連線中"
+                : "SOCKET // 未連線"}
+          </span>
+
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${hasLiveLetterData
+                ? "border-[#4ADE80]/45 bg-[#4ADE80]/10 text-[#86EFAC]"
+                : "border-white/15 bg-white/[0.04] text-white/60"
+              }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${hasLiveLetterData
                   ? "animate-dot-pulse bg-[#4ADE80]"
                   : "bg-white/40"
-              }`}
+                }`}
             />
             {hasLiveLetterData
               ? `已接收主頁光訊 · ${payload.packetId}`
@@ -533,22 +618,20 @@ export function Esp32LightTestConsole() {
             <button
               type="button"
               onClick={() => setLayoutMode("elevation")}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${
-                layoutMode === "elevation"
+              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${layoutMode === "elevation"
                   ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                   : "border-white/15 text-white/55 hover:text-white"
-              }`}
+                }`}
             >
               實體立面位置
             </button>
             <button
               type="button"
               onClick={() => setLayoutMode("linear")}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${
-                layoutMode === "linear"
+              className={`cursor-pointer rounded-full border px-3 py-1 text-[11px] tracking-[0.1em] transition-colors ${layoutMode === "linear"
                   ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                   : "border-white/15 text-white/55 hover:text-white"
-              }`}
+                }`}
             >
               水平一直排
             </button>
@@ -604,6 +687,49 @@ export function Esp32LightTestConsole() {
               </button>
             </div>
 
+            {/* Realtime Socket.IO `client-msg` -> Server -> ESP32 `esp-msg` Test Panel */}
+            <div className="flex flex-col gap-2 rounded-xl border border-[#4ADE80]/25 bg-[#4ADE80]/[0.05] p-3">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.14em] text-[#86EFAC]">
+                <span>SOCKET.IO TEST // client-msg → esp-msg</span>
+                <span className="text-white/45">郵筒 #{selectedMailbox}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleEmitRandomSocketMsg}
+                  disabled={isEmittingSocket}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4ADE80] px-4 py-2 text-xs font-medium tracking-[0.12em] text-[#05120A] shadow-[0_0_20px_rgba(74,222,128,0.28)] transition-all hover:bg-[#86EFAC] active:scale-[0.98] disabled:cursor-wait disabled:opacity-60"
+                >
+                  <span aria-hidden="true">⚡</span>
+                  <span>
+                    {isEmittingSocket
+                      ? "發送至 Server 中⋯"
+                      : "隨機取樣並發送至 ESP32"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEmitCurrentSocketMsg}
+                  disabled={isEmittingSocket}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-full border border-[#4ADE80]/45 bg-[#4ADE80]/10 px-3.5 py-2 text-[11px] tracking-[0.1em] text-[#86EFAC] transition-colors hover:bg-[#4ADE80]/20 disabled:cursor-wait disabled:opacity-50"
+                >
+                  發送目前波形
+                </button>
+              </div>
+              {lastEmitFeedback.text && (
+                <p
+                  className={`font-mono text-[10.5px] leading-relaxed tracking-[0.06em] ${lastEmitFeedback.kind === "ok"
+                      ? "text-[#86EFAC]"
+                      : lastEmitFeedback.kind === "error"
+                        ? "text-rose-300"
+                        : "text-white/65"
+                    }`}
+                >
+                  {lastEmitFeedback.text}
+                </p>
+              )}
+            </div>
+
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between text-[11px] tracking-[0.12em] text-white/60">
                 <span>選擇目標橘色郵筒（3 次燈流後持續呼吸閃爍）</span>
@@ -620,11 +746,10 @@ export function Esp32LightTestConsole() {
                       key={mb}
                       type="button"
                       onClick={() => setSelectedMailbox(mb)}
-                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border py-2 transition-all ${
-                        isSel
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border py-2 transition-all ${isSel
                           ? "border-[#FB923C] bg-[#FB923C]/20 text-[#FDBA74] shadow-[0_0_16px_rgba(251,146,60,0.22)]"
                           : "border-white/12 bg-white/[0.03] text-white/65 hover:border-white/30 hover:text-white"
-                      }`}
+                        }`}
                     >
                       <span className="text-xs font-medium tracking-[0.06em]">
                         郵筒 {mb}
@@ -663,11 +788,10 @@ export function Esp32LightTestConsole() {
                 <button
                   type="button"
                   onClick={() => setShowCppCode((v) => !v)}
-                  className={`cursor-pointer rounded-full border px-3 py-1 font-mono text-[10.5px] tracking-[0.08em] transition-colors ${
-                    showCppCode
+                  className={`cursor-pointer rounded-full border px-3 py-1 font-mono text-[10.5px] tracking-[0.08em] transition-colors ${showCppCode
                       ? "border-[#FDBA74]/70 bg-[#FB923C]/18 text-[#FDBA74]"
                       : "border-white/18 bg-white/[0.04] text-white/75 hover:border-[#FDBA74]/50 hover:text-[#FDBA74]"
-                  }`}
+                    }`}
                 >
                   {showCppCode ? "隱藏 Arduino C++" : "檢視 Arduino C++ (.ino)"}
                 </button>
@@ -688,8 +812,7 @@ export function Esp32LightTestConsole() {
                   >
                     <div
                       style={{ height: `${pct}%` }}
-                      className={`w-full rounded-t-[2px] transition-all duration-200 ${
-                        val <= 10
+                      className={`w-full rounded-t-[2px] transition-all duration-200 ${val <= 10
                           ? "bg-white/10"
                           : isTgt
                             ? "bg-[#FB923C]"
@@ -698,7 +821,7 @@ export function Esp32LightTestConsole() {
                               : spec.kind === "orange-box"
                                 ? "bg-[#FDBA74]/80"
                                 : "bg-[#F3D98B]/60"
-                      }`}
+                        }`}
                     />
                   </div>
                 );
