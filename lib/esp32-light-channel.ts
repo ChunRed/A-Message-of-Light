@@ -6,8 +6,8 @@ export const ESP32_BROADCAST_CHANNEL = "light_msg_esp32_channel_v1";
 
 export type PhysicalNodeKind =
   | "start"       // Green start mailbox (CH.01)
-  | "orange-box"  // Audience QR mailboxes 1..5 (CH.07, 10, 18, 24, 28)
-  | "gray-box"    // General decorative mailboxes (CH.05, 06, 13, 17, 21, 25)
+  | "orange-box"  // Audience QR mailboxes 1..5 (CH.06, 09, 17, 23, 27)
+  | "gray-box"    // General decorative mailboxes
   | "plate";      // Illuminated house-number plates (remaining 18 channels)
 
 export interface PhysicalLedNodeSpec {
@@ -26,28 +26,27 @@ export interface PhysicalLedNodeSpec {
 }
 
 /**
- * Exact 5 audience-addressable orange QR mailboxes mapped to 0-based channel indices
- * directly from the physical installation elevation drawing:
- *   Mailbox #1 -> CH.07 (idx 6)
- *   Mailbox #2 -> CH.10 (idx 9)
- *   Mailbox #3 -> CH.18 (idx 17)
- *   Mailbox #4 -> CH.24 (idx 23)
- *   Mailbox #5 -> CH.28 (idx 27)
+ * Exact 5 audience-addressable orange QR mailboxes mapped to 0-based channel indices:
+ *   Mailbox #1 -> CH.06 (idx 5)
+ *   Mailbox #2 -> CH.09 (idx 8)
+ *   Mailbox #3 -> CH.17 (idx 16)
+ *   Mailbox #4 -> CH.23 (idx 22)
+ *   Mailbox #5 -> CH.27 (idx 26)
  */
 export const MAILBOX_LED_CHANNEL_MAP: Record<MailboxNumber, number> = {
-  1: 6,  // CH.07
-  2: 9,  // CH.10
-  3: 17, // CH.18
-  4: 23, // CH.24
-  5: 27, // CH.28
+  1: 5,  // CH.06
+  2: 8,  // CH.09
+  3: 16, // CH.17
+  4: 22, // CH.23
+  5: 26, // CH.27
 };
 
 export const MAILBOX_CHANNEL_LOOKUP: Record<number, MailboxNumber> = {
-  6: 1,
-  9: 2,
-  17: 3,
-  23: 4,
-  27: 5,
+  5: 1,
+  8: 2,
+  16: 3,
+  22: 4,
+  26: 5,
 };
 
 /** Architectural vertical pillar positions [0..1] for spatial orientation on the black stage */
@@ -63,29 +62,29 @@ export const ESP32_PHYSICAL_NODES: readonly PhysicalLedNodeSpec[] = [
   { index: 2,  channel: 3,  kind: "plate",      nx: 0.106, ny: 0.68, tag: "19" },
   { index: 3,  channel: 4,  kind: "plate",      nx: 0.106, ny: 0.81, tag: "19" },
   { index: 4,  channel: 5,  kind: "gray-box",   nx: 0.128, ny: 0.43 },
-  { index: 5,  channel: 6,  kind: "gray-box",   nx: 0.182, ny: 0.29 },
-  { index: 6,  channel: 7,  kind: "orange-box", nx: 0.222, ny: 0.56, mailbox: 1, tag: "郵筒1" },
+  { index: 5,  channel: 6,  kind: "orange-box", nx: 0.182, ny: 0.29, mailbox: 1, tag: "郵筒1" },
+  { index: 6,  channel: 7,  kind: "gray-box",   nx: 0.222, ny: 0.56 },
   { index: 7,  channel: 8,  kind: "plate",      nx: 0.250, ny: 0.78, tag: "22" },
-  { index: 8,  channel: 9,  kind: "plate",      nx: 0.312, ny: 0.38, tag: "73" },
-  { index: 9,  channel: 10, kind: "orange-box", nx: 0.338, ny: 0.72, mailbox: 2, tag: "郵筒2" },
+  { index: 8,  channel: 9,  kind: "orange-box", nx: 0.312, ny: 0.38, mailbox: 2, tag: "郵筒2" },
+  { index: 9,  channel: 10, kind: "plate",      nx: 0.338, ny: 0.72, tag: "73" },
   { index: 10, channel: 11, kind: "plate",      nx: 0.362, ny: 0.50, tag: "73" },
   { index: 11, channel: 12, kind: "plate",      nx: 0.382, ny: 0.60, tag: "91" },
   { index: 12, channel: 13, kind: "gray-box",   nx: 0.422, ny: 0.44 },
   { index: 13, channel: 14, kind: "plate",      nx: 0.462, ny: 0.72, tag: "73" },
   { index: 14, channel: 15, kind: "plate",      nx: 0.466, ny: 0.25, tag: "73" },
   { index: 15, channel: 16, kind: "plate",      nx: 0.528, ny: 0.68, tag: "19" },
-  { index: 16, channel: 17, kind: "gray-box",   nx: 0.556, ny: 0.49 },
-  { index: 17, channel: 18, kind: "orange-box", nx: 0.604, ny: 0.56, mailbox: 3, tag: "郵筒3" },
+  { index: 16, channel: 17, kind: "orange-box", nx: 0.556, ny: 0.49, mailbox: 3, tag: "郵筒3" },
+  { index: 17, channel: 18, kind: "gray-box",   nx: 0.604, ny: 0.56 },
   { index: 18, channel: 19, kind: "plate",      nx: 0.630, ny: 0.74, tag: "73" },
   { index: 19, channel: 20, kind: "plate",      nx: 0.630, ny: 0.84, tag: "73" },
   { index: 20, channel: 21, kind: "gray-box",   nx: 0.674, ny: 0.66 },
   { index: 21, channel: 22, kind: "plate",      nx: 0.688, ny: 0.44, tag: "19" },
-  { index: 22, channel: 23, kind: "plate",      nx: 0.744, ny: 0.81, tag: "91" },
-  { index: 23, channel: 24, kind: "orange-box", nx: 0.764, ny: 0.55, mailbox: 4, tag: "郵筒4" },
+  { index: 22, channel: 23, kind: "orange-box", nx: 0.744, ny: 0.81, mailbox: 4, tag: "郵筒4" },
+  { index: 23, channel: 24, kind: "plate",      nx: 0.764, ny: 0.55, tag: "91" },
   { index: 24, channel: 25, kind: "gray-box",   nx: 0.810, ny: 0.34 },
   { index: 25, channel: 26, kind: "plate",      nx: 0.832, ny: 0.66, tag: "73" },
-  { index: 26, channel: 27, kind: "plate",      nx: 0.854, ny: 0.53, tag: "19" },
-  { index: 27, channel: 28, kind: "orange-box", nx: 0.896, ny: 0.60, mailbox: 5, tag: "郵筒5" },
+  { index: 26, channel: 27, kind: "orange-box", nx: 0.854, ny: 0.53, mailbox: 5, tag: "郵筒5" },
+  { index: 27, channel: 28, kind: "plate",      nx: 0.896, ny: 0.60, tag: "19" },
   { index: 28, channel: 29, kind: "plate",      nx: 0.952, ny: 0.74, tag: "19" },
   { index: 29, channel: 30, kind: "plate",      nx: 0.976, ny: 0.62, tag: "19" },
 ] as const;

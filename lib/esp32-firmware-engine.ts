@@ -42,7 +42,7 @@ export interface Esp32FirmwareState {
   active: boolean;
   triggerMillis: number;
   targetMailbox: MailboxNumber;
-  /** 0-based channel index [6, 9, 17, 23, 27] for orange mailbox 1..5 */
+  /** 0-based channel index [5, 8, 16, 22, 26] for orange mailbox 1..5 */
   targetChannelIdx: number;
   /** Incoming 30-CH artwork sample array [0..255] */
   inputSamples: Uint8Array;
@@ -276,8 +276,8 @@ constexpr uint32_t PASS_STRIDE_MS     = ${PASS_STRIDE_MS};   // Overlaps next pa
 constexpr uint32_t BREATH_PERIOD_MS   = ${BREATH_PERIOD_MS};
 constexpr uint32_t BREATH_FADE_IN_MS  = ${BREATH_FADE_IN_MS};
 
-// 0-based channel indices of the 5 orange QR mailboxes (CH.07, 10, 18, 24, 28)
-constexpr uint8_t MAILBOX_CH[5] = { 6, 9, 17, 23, 27 };
+// 0-based channel indices of the 5 orange QR mailboxes (CH.06, 09, 17, 23, 27)
+constexpr uint8_t MAILBOX_CH[5] = { 5, 8, 16, 22, 26 };
 
 struct LightEngineState {
   bool     active           = false;

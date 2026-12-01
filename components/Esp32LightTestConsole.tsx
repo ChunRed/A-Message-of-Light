@@ -246,7 +246,7 @@ export function Esp32LightTestConsole() {
       packetId: payload.packetId,
       mailbox: selectedMailbox,
       targetChannel: targetCh,
-      orangeMailboxChannels: [7, 10, 18, 24, 28],
+      orangeMailboxChannels: [6, 9, 17, 23, 27],
       channels: payload.ledValues,
     };
     navigator.clipboard
@@ -606,7 +606,7 @@ export function Esp32LightTestConsole() {
             </span>
             <span className="inline-flex items-center gap-1.5 text-[#FDBA74]">
               <span className="h-2.5 w-2.5 rounded-full bg-[#FB923C]" />
-              橘色郵筒 QR (#7, 10, 18, 24, 28)
+              橘色郵筒 QR (#6, 9, 17, 23, 27)
             </span>
             <span className="inline-flex items-center gap-1.5 text-zinc-400">
               <span className="h-2.5 w-2.5 rounded-full border border-zinc-400 bg-zinc-400/30" />

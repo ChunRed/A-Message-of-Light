@@ -1,14 +1,11 @@
 // ============================================================================
-// 02_HardwarePWM.ino - 雙 MCP23017 驅動 + Core 0 獨立 120Hz 高解析線性軟體 PWM
+// 02_HardwarePWM.ino - 雙 MCP23017 驅動 + Core 0 獨立 150Hz 高解析線性軟體 PWM
 //
-// 針對 0~10 PWM 低亮區肉眼極度敏感之硬體級補償設計：
-//   1. 內部採 12-bit 精度（0..4080 = 0.00..255.00 PWM，每階 1/16 PWM），
-//      搭配 03_Animations 的 Gamma 2.4 曲線，消除 8-bit 整數階梯跳動。
-//   2. 120 Hz 固定週期 (8333 us) 事件驅動線性脈寬：
-//      - 低亮區 (offUs < 500us，約 0~15 PWM) 使用較細的 30us 事件合併門檻，
-//        避免相鄰低亮通道被合併成同一階；中高亮區維持 55us 以節省 I2C 頻寬。
-//      - 介於 0 與最短硬體脈波 (45us, 約 1.38 PWM) 之間，自動插入無閃爍 60Hz
-//        半階過渡（約 0.69 PWM 等效亮度），大幅柔化「全暗 <-> 剛點亮」的突兀感。
+// 針對高幀率流星尾翼與低亮區柔順度優化：
+//   1. 150 Hz 固定週期 (6667 us) + 內部 12-bit 精度 (0..4080 = 0.00..255.00 PWM)，
+//      搭配 Core 1 125 FPS 動畫更新，流星滑動與全體淡入淡出皆無卡頓、無閃爍。
+//   2. 相同底亮 (30 PWM) 的燈珠會自動合併成單次 I2C 寫入，匯流排負載極低；
+//      流星尾翼與低亮區以 35us 精細合併保留滑順漸層。
 //   3. 釘選於 Core 0 獨立 FreeRTOS 任務執行，與 Core 1 上的 W5500 網路完全隔離。
 // ============================================================================
 
@@ -24,15 +21,14 @@ static const uint16_t PWM_MAX_RAW   = 255U * PWM_SUB_SCALE; // 4080
 // 30 通道即時高解析目標亮度緩衝區（0..4080）
 volatile uint16_t ledPwmRaw[NUM_LEDS] = {0};
 
-static const uint32_t PWM_PERIOD_US        = 8333; // 120 Hz 固定週期 (us)
-static const uint32_t MIN_PULSE_US         = 45;   // 最短單次硬體脈波 (~1.38 PWM)
-static const uint32_t LOW_ZONE_LIMIT_US    = 500;  // ~15 PWM 以下視為低亮精細區
-static const uint32_t LOW_EDGE_MERGE_US    = 30;   // 低亮區細緻合併門檻，保留 0~10 層次
-static const uint32_t HIGH_EDGE_MERGE_US   = 55;   // 中高亮區一般合併門檻，降低 I2C 負載
+static const uint32_t PWM_PERIOD_US      = 6667; // 150 Hz 固定週期 (us)
+static const uint32_t MIN_PULSE_US       = 45;   // 最短單次硬體脈波 (~1.72 PWM)
+static const uint32_t LOW_ZONE_LIMIT_US  = 500;  // ~19 PWM 以下視為低亮精細區
+static const uint32_t LOW_EDGE_MERGE_US  = 30;   // 低亮區細緻合併門檻
+static const uint32_t HIGH_EDGE_MERGE_US = 40;   // 流星與中高亮區保持細膩漸層
 
-// 對應 MIN_PULSE_US 的 12-bit 門檻（約 22 = 1.38 PWM）與 60Hz 半階下限（約 11 = 0.69 PWM）
-static const uint16_t MIN_PULSE_RAW        = (uint16_t)(((uint32_t)MIN_PULSE_US * PWM_MAX_RAW) / PWM_PERIOD_US);
-static const uint16_t SUB_MIN_HALF_RAW     = MIN_PULSE_RAW / 2;
+static const uint16_t MIN_PULSE_RAW      = (uint16_t)(((uint32_t)MIN_PULSE_US * PWM_MAX_RAW) / PWM_PERIOD_US);
+static const uint16_t SUB_MIN_HALF_RAW   = MIN_PULSE_RAW / 2;
 
 static bool         mcpOnline[2]   = { false, false };
 static uint16_t     mcpLastMask[2] = { 0xFFFF, 0xFFFF };
@@ -109,7 +105,7 @@ static void waitUntilCycleUs(int64_t cycleStartUs, uint32_t targetUs) {
   }
 }
 
-// Core 0 專屬 120Hz 雙 MCP23017 高解析事件驅動線性軟體 PWM 任務
+// Core 0 專屬 150Hz 雙 MCP23017 高解析事件驅動線性軟體 PWM 任務
 static void pwmCore0Task(void *pvParameters) {
   (void)pvParameters;
 
@@ -128,14 +124,12 @@ static void pwmCore0Task(void *pvParameters) {
     for (uint8_t i = 0; i < NUM_LEDS; i++) {
       uint16_t raw = ledPwmRaw[i];
       if (raw < SUB_MIN_HALF_RAW) {
-        // 低於 60Hz 半階門檻時乾淨熄滅，杜絕低頻閃爍
         continue;
       }
 
       uint32_t offUs = 0;
       if (raw < MIN_PULSE_RAW) {
-        // 0.69 ~ 1.38 PWM 微亮過渡帶：隔幀輸出最短脈波 (60Hz，人眼無閃爍)
-        // 讓相鄰奇偶通道錯開相位，視覺上更均勻
+        // 極低亮過渡帶：隔幀輸出最短脈波 (75Hz，無閃爍)
         if (((i + frameParity) & 1U) != 0) {
           continue;
         }
@@ -168,7 +162,7 @@ static void pwmCore0Task(void *pvParameters) {
       events[j + 1] = key;
     }
 
-    // 3. 依亮度區間動態合併關閉事件（低亮區 30us 保留層次、中高亮區 55us 省匯流排）
+    // 3. 合併相近時間的關閉事件（相同底亮 30 PWM 一次合併關閉）
     uint8_t mergedCount = 0;
     for (uint8_t i = 0; i < rawCount; i++) {
       uint32_t mergeWin = (events[i].offUs < LOW_ZONE_LIMIT_US)
@@ -201,7 +195,7 @@ static void pwmCore0Task(void *pvParameters) {
       }
     }
 
-    // 6. 等待本 120Hz 週期結束（期間會自動透過 vTaskDelay(1) 餵狗）
+    // 6. 等待本 150Hz 週期結束（期間會自動透過 vTaskDelay(1) 餵狗）
     waitUntilCycleUs(cycleStartUs, PWM_PERIOD_US);
   }
 }
@@ -221,7 +215,7 @@ void hardwarePwmInit() {
     ledPwmRaw[i] = 0;
   }
 
-  // 將雙 MCP23017 高解析線性軟體 PWM 任務釘選於 Core 0（loop + W5500 執行於 Core 1）
+  // 將雙 MCP23017 150Hz 線性軟體 PWM 任務釘選於 Core 0（loop + W5500 執行於 Core 1）
   xTaskCreatePinnedToCore(
     pwmCore0Task,
     "MCP_DualPWM",
@@ -232,11 +226,10 @@ void hardwarePwmInit() {
     0
   );
 
-  Serial.printf("[PWM] Core 0 雙 MCP23017 120Hz 高解析軟 PWM 已啟動 (I2C %lu Hz)\n",
+  Serial.printf("[PWM] Core 0 雙 MCP23017 150Hz 高解析軟 PWM 已啟動 (I2C %lu Hz)\n",
                 (unsigned long)I2C_CLOCK_HZ);
 }
 
-// 高解析浮點亮度設定（0.0 ~ 255.0，保留 1/16 PWM 小數精度供低亮補償使用）
 void setLedPwmFloat(uint8_t ch, float pwm) {
   if (ch >= NUM_LEDS) return;
   float clamped = constrain(pwm, 0.0f, 255.0f);

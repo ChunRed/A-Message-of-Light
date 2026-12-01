@@ -16,6 +16,11 @@ static bool           socketNamespaceReady  = false;
 static uint32_t       lastSocketReconnectMs = 0;
 static uint8_t        socketFailCount       = 0;
 
+// 供 04_Network.ino 的 Pin 2 狀態指示燈判斷是否已完整聯網並接通 Server
+bool isSocketIoConnected() {
+  return socketConnected && socketNamespaceReady && socketClient.connected();
+}
+
 void socketIoNotifyNetworkRecovered() {
   socketClient.stop();
   socketConnected       = false;
