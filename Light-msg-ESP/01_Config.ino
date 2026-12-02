@@ -117,21 +117,21 @@ static const float    METEOR_TAIL_LEN           = 9.5f;    // 流星尾翼長度
 static const float    METEOR_HEAD_LEAD_FEATHER  = 0.85f;   // 流星最前端柔化寬度（消除格狀跳動）
 static const float    METEOR_TAIL_DECAY_GAMMA   = 2.2f;    // 尾翼亮度遞減曲線（數值越大尾巴收斂越俐落）
 
-// 收到 esp-msg 後的 30-CH 光訊燈流參數（1:1 對應 /esp32-test 模擬器引擎）
-static const uint8_t  STREAM_PASS_COUNT        = 3;        // 3 趟重疊光流傳送
-static const uint32_t PASS_DURATION_MS         = 3900UL;   // 單趟 30 取樣橫跨 30 燈時間
-static const uint32_t PASS_STRIDE_MS           = 2500UL;   // 趟次重疊間距（無空窗）
+// 收到 esp-msg 後的 30-CH 光訊燈流參數（精簡版：1 趟光流 -> 郵筒呼吸 6s -> 全體 255 -> 2s 淡出至 50）
+static const uint8_t  STREAM_PASS_COUNT        = 1;        // 1 趟光流由 CH.01 -> CH.30
+static const uint32_t PASS_DURATION_MS         = 3900UL;   // 單趟 30 取樣橫跨 30 燈時間 (3.9s)
+static const uint32_t PASS_STRIDE_MS           = 2500UL;   // （單趟時不使用重疊間距）
 static const uint32_t BREATH_PERIOD_MS         = 2600UL;   // 目標郵筒呼吸週期
 static const uint32_t BREATH_FADE_IN_MS        = 1400UL;   // 目標郵筒平滑淡入時間
-static const uint32_t ALL_PASSES_END_MS        = (STREAM_PASS_COUNT - 1) * PASS_STRIDE_MS + PASS_DURATION_MS; // 8900ms
+static const uint32_t ALL_PASSES_END_MS        = (STREAM_PASS_COUNT - 1) * PASS_STRIDE_MS + PASS_DURATION_MS; // 3900ms
 
-// 收到訊號後的結尾轉場：
-//   目標郵筒呼吸 3 週期 -> 全體 fade in 亮起至 255 -> 短暫停留 -> fade out 至常態底亮 50 -> 回到常態流星燈流
+// 收到訊號後的結尾轉場（總長約 13.1 秒）：
+//   1 趟光流 (3.9s) -> 目標郵筒呼吸 (6.0s) -> 全體 fade in 至 255 (1.0s) -> 峰值停頓 (0.18s) -> fade out 至 50 (2.0s) -> 回到常態
 static const uint8_t  MSG_OUTRO_PEAK_PWM       = 255;                  // 結尾全體亮起峰值（255）
-static const uint32_t MSG_BREATH_HOLD_MS       = BREATH_PERIOD_MS * 3; // 7800ms
-static const uint32_t MSG_OUTRO_FADE_IN_MS     = 1000UL;               // 全體 fade in 至 255
+static const uint32_t MSG_BREATH_HOLD_MS       = 6000UL;               // 目標郵筒呼吸 6 秒
+static const uint32_t MSG_OUTRO_FADE_IN_MS     = 1000UL;               // 全體 fade in 至 255 (1.0s)
 static const uint32_t MSG_OUTRO_PEAK_HOLD_MS   = 180UL;                // 255 峰值短暫停頓 (0.18s)
-static const uint32_t MSG_OUTRO_FADE_OUT_MS    = 4000UL;               // fade out 至常態底亮 50
+static const uint32_t MSG_OUTRO_FADE_OUT_MS    = 2000UL;               // fade out 至常態底亮 50 (2.0s)
 static const uint32_t MSG_BREATH_END_MS        = ALL_PASSES_END_MS + MSG_BREATH_HOLD_MS;
 static const uint32_t MSG_OUTRO_PEAK_START_MS  = MSG_BREATH_END_MS + MSG_OUTRO_FADE_IN_MS;
 static const uint32_t MSG_OUTRO_FADEOUT_MS     = MSG_OUTRO_PEAK_START_MS + MSG_OUTRO_PEAK_HOLD_MS;

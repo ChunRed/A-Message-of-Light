@@ -588,7 +588,38 @@ app.use((err, _req, res, _next) => {
 
 // =========================================================================
 // SOCKET.IO v4 REALTIME RELAY (Web `client-msg` -> ESP32 `esp-msg`)
+// + GLOBAL BUSY LOCK (`light-status` broadcast so visitors wait until current
+//   light show finishes before swiping up, avoiding light-flow collisions)
 // =========================================================================
+const DEFAULT_LIGHT_BUSY_DURATION_MS = 14500; // Matches ESP32 13.08s show + 120ms margin
+
+function getLightBusyDurationMs() {
+  const raw = Number.parseInt(process.env.LIGHT_BUSY_DURATION_MS ?? "", 10);
+  if (Number.isFinite(raw) && raw >= 3000 && raw <= 60000) {
+    return raw;
+  }
+  return DEFAULT_LIGHT_BUSY_DURATION_MS;
+}
+
+let lightBusyUntilMs = 0;
+let lightBusyMailbox = null;
+let lightIdleBroadcastTimer = null;
+
+function getLightStatusPayload() {
+  const remainingMs = Math.max(0, lightBusyUntilMs - Date.now());
+  const busy = remainingMs > 0;
+  return {
+    busy,
+    remainingMs,
+    mailbox: busy ? lightBusyMailbox : null,
+    durationMs: getLightBusyDurationMs(),
+  };
+}
+
+app.get("/api/light-status", (_req, res) => {
+  res.json(getLightStatusPayload());
+});
+
 const httpServer = http.createServer(app);
 
 const io = new SocketIOServer(httpServer, {
@@ -613,6 +644,15 @@ const SOCKET_MSG_MAX_PER_WINDOW = 10;
 
 io.on("connection", (socket) => {
   console.log(`[Socket.IO] Client connected: ${socket.id}`);
+
+  // Immediately push live busy/idle state to newly connected clients
+  socket.emit("light-status", getLightStatusPayload());
+
+  socket.on("get-light-status", (ack) => {
+    if (typeof ack === "function") {
+      ack(getLightStatusPayload());
+    }
+  });
 
   let windowStartMs = Date.now();
   let windowCount = 0;
@@ -646,18 +686,51 @@ io.on("connection", (socket) => {
       return;
     }
 
+    // Atomic global busy lock: reject concurrent sends while another light flow is running
+    if (lightBusyUntilMs > now) {
+      const status = getLightStatusPayload();
+      if (typeof ack === "function") {
+        ack({
+          ok: false,
+          busy: true,
+          remainingMs: status.remainingMs,
+          mailbox: status.mailbox,
+          error: "目前有一則光正在郵筒牆上流動，請稍候再滑出信封。",
+        });
+      }
+      socket.emit("light-status", status);
+      return;
+    }
+
+    const busyDurationMs = getLightBusyDurationMs();
+    lightBusyUntilMs = now + busyDurationMs;
+    lightBusyMailbox = mailbox;
+
+    if (lightIdleBroadcastTimer !== null) {
+      clearTimeout(lightIdleBroadcastTimer);
+      lightIdleBroadcastTimer = null;
+    }
+
+    lightIdleBroadcastTimer = setTimeout(() => {
+      lightBusyUntilMs = 0;
+      lightBusyMailbox = null;
+      lightIdleBroadcastTimer = null;
+      io.emit("light-status", getLightStatusPayload());
+    }, busyDurationMs);
+
     const relayPayload = {
       mailbox,
       ledValues,
     };
 
     io.emit("esp-msg", relayPayload);
+    io.emit("light-status", getLightStatusPayload());
     console.log(
-      `[Socket.IO] Relayed client-msg -> esp-msg (mailbox=${mailbox}, from=${socket.id})`
+      `[Socket.IO] Relayed client-msg -> esp-msg (mailbox=${mailbox}, lock=${busyDurationMs}ms, from=${socket.id})`
     );
 
     if (typeof ack === "function") {
-      ack({ ok: true, mailbox });
+      ack({ ok: true, mailbox, durationMs: busyDurationMs });
     }
   });
 

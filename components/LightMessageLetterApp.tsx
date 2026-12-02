@@ -19,14 +19,17 @@ import {
   stampProceduralDab,
 } from "@/lib/procedural-brushes";
 import {
+  DrawingSufficiencyReason,
+  evaluateDrawingSufficiency,
   GridSamplingResult,
   publishLightSequenceToHardware,
   sampleDrawingToGridAnd30Led,
 } from "@/lib/grid-sampling";
 import { publishEsp32Payload } from "@/lib/esp32-light-channel";
 import {
-  emitClientLightMessage,
+  emitClientLightMessageWithAck,
   prewarmLightSocket,
+  subscribeLightChannelBusyStatus,
 } from "@/lib/light-socket-client";
 import {
   MailboxNumber,
@@ -101,9 +104,24 @@ type HistorySnapshot = {
 };
 
 const MAX_HISTORY = 5;
-const MIN_STROKES_TO_SEND = 2;
 const SEND_COOLDOWN_SEC = 30;
 const SEND_COOLDOWN_STORAGE_KEY = "light_msg_send_cooldown_until";
+
+const DRAWING_HINT_COPY: Record<Exclude<DrawingSufficiencyReason, "ok">, string[]> = {
+  empty: ["信紙還是空白的，先寫下或畫點什麼再寄出吧"],
+  "too-sparse": [
+    "信紙上還有好多留白，再多添幾筆心意吧",
+    "這則光的訊息還差一點點，再多畫一些吧",
+  ],
+  "too-linear": [
+    "只劃一筆太可惜了，再多畫出你的形狀或字句吧",
+    "再多彎轉幾筆，讓這道光更有你的樣子",
+  ],
+  "too-fast": [
+    "慢一點沒關係，多停留一下再把心意寄出去吧",
+    "好像有點太趕了，再細細添上幾筆吧",
+  ],
+};
 const IS_TURNSTILE_CONFIGURED = Boolean(
   (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "").trim()
 );
@@ -130,7 +148,12 @@ export function LightMessageLetterApp() {
   const [tooFewStrokesPhase, setTooFewStrokesPhase] = useState<
     "hidden" | "visible" | "fading"
   >("hidden");
+  const [drawingHintText, setDrawingHintText] = useState<string>(
+    DRAWING_HINT_COPY["too-sparse"][0]
+  );
   const [cooldownRemainingSec, setCooldownRemainingSec] = useState<number>(0);
+  const [lightBusyUntilMs, setLightBusyUntilMs] = useState<number>(0);
+  const [busyRemainingSec, setBusyRemainingSec] = useState<number>(0);
   const [introSequencePhase, setIntroSequencePhase] =
     useState<IntroSequencePhase>("pending");
   const introSequencePhaseRef = useRef<IntroSequencePhase>("pending");
@@ -194,6 +217,9 @@ export function LightMessageLetterApp() {
   const tooFewHideTimerRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
   const strokeCountRef = useRef<number>(0);
+  const firstBrushDownAtRef = useRef<number | null>(null);
+  const lastBrushActivityAtRef = useRef<number | null>(null);
+  const hintCycleCounterRef = useRef<number>(0);
   const latestSampledLedValuesRef = useRef<number[] | null>(null);
   const pendingWebpPromiseRef = useRef<Promise<Blob> | null>(null);
   const lastUploadPayloadRef = useRef<{
@@ -292,6 +318,10 @@ export function LightMessageLetterApp() {
       const normalizedCount = hasInkNow ? nextStrokeCount : 0;
 
       strokeCountRef.current = normalizedCount;
+      if (!hasInkNow) {
+        firstBrushDownAtRef.current = null;
+        lastBrushActivityAtRef.current = null;
+      }
       setStrokeCount(normalizedCount);
       setHasStrokes(hasInkNow);
 
@@ -322,6 +352,10 @@ export function LightMessageLetterApp() {
       const hasInkNow = checkCanvasHasInk(targetSnap.imageData);
       const nextCount = hasInkNow ? targetSnap.strokeCount : 0;
       strokeCountRef.current = nextCount;
+      if (!hasInkNow) {
+        firstBrushDownAtRef.current = null;
+        lastBrushActivityAtRef.current = null;
+      }
       setStrokeCount(nextCount);
       setHasStrokes(hasInkNow);
     }
@@ -346,6 +380,10 @@ export function LightMessageLetterApp() {
       const hasInkNow = checkCanvasHasInk(targetSnap.imageData);
       const nextCount = hasInkNow ? targetSnap.strokeCount : 0;
       strokeCountRef.current = nextCount;
+      if (!hasInkNow) {
+        firstBrushDownAtRef.current = null;
+        lastBrushActivityAtRef.current = null;
+      }
       setStrokeCount(nextCount);
       setHasStrokes(hasInkNow);
     }
@@ -567,6 +605,11 @@ export function LightMessageLetterApp() {
         setEraserCursor({ x: pt.x, y: pt.y, visible: true });
         drawEraserSegment(ctx, pt, pt, currentSize.eraserDiameter);
       } else {
+        const now = performance.now();
+        if (firstBrushDownAtRef.current === null) {
+          firstBrushDownAtRef.current = now;
+        }
+        lastBrushActivityAtRef.current = now;
         stampProceduralDab(
           ctx,
           pt.x,
@@ -689,6 +732,13 @@ export function LightMessageLetterApp() {
 
         if (strokeModifiedRef.current) {
           strokeModifiedRef.current = false;
+          if (tool === "brush") {
+            const now = performance.now();
+            if (firstBrushDownAtRef.current === null) {
+              firstBrushDownAtRef.current = now;
+            }
+            lastBrushActivityAtRef.current = now;
+          }
           const nextCount =
             tool === "brush"
               ? strokeCountRef.current + 1
@@ -795,6 +845,8 @@ export function LightMessageLetterApp() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       strokeCountRef.current = 0;
+      firstBrushDownAtRef.current = null;
+      lastBrushActivityAtRef.current = null;
       setStrokeCount(0);
       setHasStrokes(false);
       pushHistorySnapshot(0);
@@ -1013,25 +1065,32 @@ export function LightMessageLetterApp() {
     }
   }, []);
 
-  // Show gentle fade-in -> hold -> fade-out prompt when user tries to send with < 2 strokes
-  const triggerTooFewStrokesHint = useCallback(() => {
-    if (tooFewFadeTimerRef.current !== null) {
-      window.clearTimeout(tooFewFadeTimerRef.current);
-    }
-    if (tooFewHideTimerRef.current !== null) {
-      window.clearTimeout(tooFewHideTimerRef.current);
-    }
+  // Show gentle fade-in -> hold -> fade-out contextual prompt when drawing isn't ready yet
+  const triggerDrawingSufficiencyHint = useCallback(
+    (reason: Exclude<DrawingSufficiencyReason, "ok">) => {
+      if (tooFewFadeTimerRef.current !== null) {
+        window.clearTimeout(tooFewFadeTimerRef.current);
+      }
+      if (tooFewHideTimerRef.current !== null) {
+        window.clearTimeout(tooFewHideTimerRef.current);
+      }
 
-    setTooFewStrokesPhase("visible");
+      const pool = DRAWING_HINT_COPY[reason];
+      const message = pool[hintCycleCounterRef.current % pool.length];
+      hintCycleCounterRef.current += 1;
+      setDrawingHintText(message);
+      setTooFewStrokesPhase("visible");
 
-    tooFewFadeTimerRef.current = window.setTimeout(() => {
-      setTooFewStrokesPhase("fading");
-    }, 2300);
+      tooFewFadeTimerRef.current = window.setTimeout(() => {
+        setTooFewStrokesPhase("fading");
+      }, 2500);
 
-    tooFewHideTimerRef.current = window.setTimeout(() => {
-      setTooFewStrokesPhase("hidden");
-    }, 2950);
-  }, []);
+      tooFewHideTimerRef.current = window.setTimeout(() => {
+        setTooFewStrokesPhase("hidden");
+      }, 3150);
+    },
+    []
+  );
 
   // Hydrate persisted 30-second cooldown safely on mount & tick countdown smoothly
   useEffect(() => {
@@ -1070,6 +1129,37 @@ export function LightMessageLetterApp() {
       window.clearInterval(intervalId);
     };
   }, []);
+
+  // Subscribe to Server's global light-channel busy state so visitors wait smoothly before swiping
+  useEffect(() => {
+    if (activePost !== 0) return;
+    return subscribeLightChannelBusyStatus((state) => {
+      setLightBusyUntilMs(state.busy ? state.busyUntilClientMs : 0);
+    });
+  }, [activePost]);
+
+  // Smooth countdown ticker while another visitor's light flow is running on the wall
+  useEffect(() => {
+    const syncBusyCountdown = () => {
+      const remMs = lightBusyUntilMs - Date.now();
+      const remSec = remMs > 0 ? Math.ceil(remMs / 1000) : 0;
+      setBusyRemainingSec((prev) => (prev === remSec ? prev : remSec));
+      if (remSec === 0 && lightBusyUntilMs > 0) {
+        setLightBusyUntilMs(0);
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(syncBusyCountdown);
+    if (lightBusyUntilMs <= 0) {
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    const intervalId = window.setInterval(syncBusyCountdown, 200);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearInterval(intervalId);
+    };
+  }, [lightBusyUntilMs]);
 
   // Cleanup any pending choreography / toast timers on unmount
   useEffect(() => {
@@ -1205,6 +1295,8 @@ export function LightMessageLetterApp() {
 
     dissolvePaletteRef.current = [];
     strokeCountRef.current = 0;
+    firstBrushDownAtRef.current = null;
+    lastBrushActivityAtRef.current = null;
     setStrokeCount(0);
     setHasStrokes(false);
     setTooFewStrokesPhase("hidden");
@@ -1260,10 +1352,23 @@ export function LightMessageLetterApp() {
     // Respect 30-second post-send cooldown
     if (cooldownRemainingSec > 0) return;
 
-    // Require at least 2 drawn strokes before allowing send
-    if (!hasStrokes || strokeCount < MIN_STROKES_TO_SEND) {
+    const { width, height } = canvasSizeRef.current;
+
+    // Evaluate live canvas content via 16x20 spatial grid, 2D PCA spread, and >=2s drawing span
+    const drawingSpanMs =
+      firstBrushDownAtRef.current !== null &&
+      lastBrushActivityAtRef.current !== null
+        ? Math.max(0, lastBrushActivityAtRef.current - firstBrushDownAtRef.current)
+        : 0;
+    const check = evaluateDrawingSufficiency(
+      canvas,
+      width,
+      height,
+      drawingSpanMs
+    );
+    if (!check.passed && check.reason !== "ok") {
       setIsBrushLabOpen(false);
-      triggerTooFewStrokesHint();
+      triggerDrawingSufficiencyHint(check.reason);
       return;
     }
 
@@ -1272,7 +1377,6 @@ export function LightMessageLetterApp() {
     setTooFewStrokesPhase("hidden");
     setEraserCursor((prev) => ({ ...prev, visible: false }));
 
-    const { width, height } = canvasSizeRef.current;
     const effectiveDate = dateStamp || getFormattedDateStamp();
 
     // 0ms: Synchronously composite stationery + original strokes into high-res JPG
@@ -1308,13 +1412,11 @@ export function LightMessageLetterApp() {
   }, [
     cooldownRemainingSec,
     dateStamp,
-    hasStrokes,
     introSequencePhase,
     postSendStage,
     sceneMode,
     sentMailbox,
-    strokeCount,
-    triggerTooFewStrokesHint,
+    triggerDrawingSufficiencyHint,
   ]);
 
   // =========================================================================
@@ -1439,38 +1541,57 @@ export function LightMessageLetterApp() {
             setSentMailbox(chosenMailbox);
             setLaunchedMailbox(chosenMailbox);
             setTargetedMailbox(chosenMailbox);
-            startSendCooldown();
             setPostSendStage("launching");
 
-            // Forward final 30-CH sampled light sequence & chosen physical mailbox to /esp32-test
-            // AND emit realtime Socket.IO `client-msg` -> server relays to ESP32 `esp-msg`
-            if (latestSampledLedValuesRef.current) {
-              publishEsp32Payload(
-                latestSampledLedValuesRef.current,
-                chosenMailbox,
-                "dispatched"
-              );
-              emitClientLightMessage(
-                latestSampledLedValuesRef.current,
-                chosenMailbox
-              );
+            const sampledValues = latestSampledLedValuesRef.current;
+
+            const finalizeSendAndUpload = () => {
+              startSendCooldown();
+              if (sampledValues) {
+                publishEsp32Payload(sampledValues, chosenMailbox, "dispatched");
+              }
+
+              // Upload WebP directly to Cloudflare R2 & Supabase under the chosen mailbox (1..5)
+              const webpPromise = pendingWebpPromiseRef.current;
+              pendingWebpPromiseRef.current = null;
+              if (webpPromise) {
+                webpPromise
+                  .then((blob) => runDirectR2Upload(blob, chosenMailbox))
+                  .catch((err) => {
+                    setUploadStatus({
+                      state: "error",
+                      message:
+                        err instanceof Error
+                          ? err.message
+                          : "圖片轉換為 WebP 失敗",
+                      canRetry: false,
+                    });
+                  });
+              }
+            };
+
+            if (!sampledValues) {
+              finalizeSendAndUpload();
+              return;
             }
 
-            // Upload WebP directly to Cloudflare R2 & Supabase under the user's chosen mailbox (1..5)
-            const webpPromise = pendingWebpPromiseRef.current;
-            pendingWebpPromiseRef.current = null;
-            if (webpPromise) {
-              webpPromise
-                .then((blob) => runDirectR2Upload(blob, chosenMailbox))
-                .catch((err) => {
-                  setUploadStatus({
-                    state: "error",
-                    message:
-                      err instanceof Error ? err.message : "圖片轉換為 WebP 失敗",
-                    canRetry: false,
-                  });
-                });
-            }
+            // Acquire server global light lock & relay `client-msg` -> ESP32 `esp-msg`
+            void emitClientLightMessageWithAck(
+              sampledValues,
+              chosenMailbox,
+              4500
+            ).then((ack) => {
+              if (!ack.ok && ack.busy) {
+                // Another user beat us by milliseconds -> smoothly revert envelope to wait & re-swipe
+                sceneRef.current?.revertLaunchToAwaitingSwipe();
+                setPostSendStage("awaiting-swipe");
+                setLaunchedMailbox(null);
+                setTargetedMailbox(null);
+                setSwipeProgress(0);
+                return;
+              }
+              finalizeSendAndUpload();
+            });
           },
         }
       );
@@ -1636,6 +1757,7 @@ export function LightMessageLetterApp() {
           ref={sceneRef}
           dateStamp={dateStamp}
           targetBoxRect={paperTargetRect}
+          isSwipeLocked={busyRemainingSec > 0}
           onModeChange={handleSceneModeChange}
           onRenderLandmarksFrame={handleRenderLandmarksFrame}
         />
@@ -1770,7 +1892,7 @@ export function LightMessageLetterApp() {
                   }`}
                 >
                   <p className="text-xs font-normal tracking-[0.16em] text-[#222222] sm:text-[13px]">
-                    你不可能只有這些想法吧～再多畫一點吧！
+                    {drawingHintText}
                   </p>
                 </div>
               </div>
@@ -2138,6 +2260,8 @@ export function LightMessageLetterApp() {
           targetedMailbox={targetedMailbox}
           isLaunching={postSendStage === "launching"}
           launchedMailbox={launchedMailbox}
+          isLightChannelBusy={busyRemainingSec > 0}
+          busyRemainingSec={busyRemainingSec}
           onTargetsMeasured={handleMailboxTargetsMeasured}
         />
       )}

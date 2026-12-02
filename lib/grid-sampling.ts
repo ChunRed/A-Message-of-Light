@@ -7,6 +7,221 @@ import {
 export const LED_CHANNEL_COUNT = 30;
 export const QUADTREE_MAX_DEPTH = 5;
 
+export type DrawingSufficiencyReason =
+  | "ok"
+  | "empty"
+  | "too-sparse"
+  | "too-linear"
+  | "too-fast";
+
+export interface DrawingSufficiencyResult {
+  passed: boolean;
+  reason: DrawingSufficiencyReason;
+  /** Number of active cells on the 16x20 spatial grid (brush-width invariant) */
+  activeCells: number;
+  /** Total spatial grid cells (16 * 20 = 320) */
+  totalCells: number;
+  /** Primary PCA axis standard deviation (normalized [0..~0.5]) */
+  majorSpread: number;
+  /** Secondary PCA axis standard deviation perpendicular to main stroke direction */
+  minorSpread: number;
+  /** Elapsed milliseconds between first brush touch and last brush activity */
+  drawingSpanMs: number;
+}
+
+const SUFFICIENCY_GRID_COLS = 16;
+const SUFFICIENCY_GRID_ROWS = 20;
+const SUFFICIENCY_MIN_ACTIVE_CELLS = 14;
+const SUFFICIENCY_MIN_MAJOR_SPREAD = 0.085;
+const SUFFICIENCY_MIN_MINOR_SPREAD = 0.032;
+export const MIN_DRAWING_SPAN_MS = 2000;
+
+/**
+ * Evaluates whether the live drawing canvas contains genuine, non-trivial content:
+ * 1. Spatial Grid Coverage (16x20 = 320 cells) — invariant to brush thickness,
+ *    allows 1-stroke artwork while rejecting casual dots or tiny corner scribbles.
+ * 2. 2D PCA Shape Spread — computes eigenvalues of the active-cell covariance matrix
+ *    so a single lazy straight slash (near-zero minor axis) is caught while neat
+ *    handwriting or 1-stroke shapes pass cleanly.
+ * 3. First-to-last stroke duration (>= 2s) — prevents instant 0.5s flick-and-send.
+ */
+export function evaluateDrawingSufficiency(
+  drawingCanvas: HTMLCanvasElement,
+  displayW: number,
+  displayH: number,
+  drawingSpanMs: number
+): DrawingSufficiencyResult {
+  const totalCells = SUFFICIENCY_GRID_COLS * SUFFICIENCY_GRID_ROWS;
+  const safeW = Math.max(32, Math.floor(displayW));
+  const safeH = Math.max(32, Math.floor(displayH));
+
+  // Downsample proportionally onto a compact offscreen canvas (~160x200) for <2ms scan
+  const sampleW = 160;
+  const sampleH = Math.max(
+    64,
+    Math.min(240, Math.round((safeH / safeW) * sampleW))
+  );
+
+  const off = document.createElement("canvas");
+  off.width = sampleW;
+  off.height = sampleH;
+  const octx = off.getContext("2d", { willReadFrequently: true });
+  if (!octx) {
+    return {
+      passed: true,
+      reason: "ok",
+      activeCells: totalCells,
+      totalCells,
+      majorSpread: 0.25,
+      minorSpread: 0.15,
+      drawingSpanMs,
+    };
+  }
+
+  octx.clearRect(0, 0, sampleW, sampleH);
+  octx.drawImage(
+    drawingCanvas,
+    0,
+    0,
+    drawingCanvas.width,
+    drawingCanvas.height,
+    0,
+    0,
+    sampleW,
+    sampleH
+  );
+
+  const { data } = octx.getImageData(0, 0, sampleW, sampleH);
+  const cellHasInk = new Uint8Array(totalCells);
+
+  for (let y = 0; y < sampleH; y++) {
+    const gy = Math.min(
+      SUFFICIENCY_GRID_ROWS - 1,
+      Math.floor((y * SUFFICIENCY_GRID_ROWS) / sampleH)
+    );
+    const rowOffset = y * sampleW;
+    const cellRowOffset = gy * SUFFICIENCY_GRID_COLS;
+    for (let x = 0; x < sampleW; x++) {
+      const alpha = data[(rowOffset + x) * 4 + 3];
+      if (alpha >= 20) {
+        const gx = Math.min(
+          SUFFICIENCY_GRID_COLS - 1,
+          Math.floor((x * SUFFICIENCY_GRID_COLS) / sampleW)
+        );
+        cellHasInk[cellRowOffset + gx] = 1;
+      }
+    }
+  }
+
+  // Collect normalized centers of all active spatial cells
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let gy = 0; gy < SUFFICIENCY_GRID_ROWS; gy++) {
+    const ny = (gy + 0.5) / SUFFICIENCY_GRID_ROWS;
+    const cellRowOffset = gy * SUFFICIENCY_GRID_COLS;
+    for (let gx = 0; gx < SUFFICIENCY_GRID_COLS; gx++) {
+      if (cellHasInk[cellRowOffset + gx]) {
+        xs.push((gx + 0.5) / SUFFICIENCY_GRID_COLS);
+        ys.push(ny);
+      }
+    }
+  }
+
+  const activeCells = xs.length;
+  if (activeCells === 0) {
+    return {
+      passed: false,
+      reason: "empty",
+      activeCells: 0,
+      totalCells,
+      majorSpread: 0,
+      minorSpread: 0,
+      drawingSpanMs,
+    };
+  }
+
+  // 2D PCA over active cell coordinates (brush-thickness invariant)
+  let meanX = 0;
+  let meanY = 0;
+  for (let i = 0; i < activeCells; i++) {
+    meanX += xs[i];
+    meanY += ys[i];
+  }
+  meanX /= activeCells;
+  meanY /= activeCells;
+
+  let cxx = 0;
+  let cyy = 0;
+  let cxy = 0;
+  for (let i = 0; i < activeCells; i++) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+  cxx /= activeCells;
+  cyy /= activeCells;
+  cxy /= activeCells;
+
+  const trace = cxx + cyy;
+  const diff = cxx - cyy;
+  const disc = Math.sqrt(diff * diff + 4 * cxy * cxy);
+  const lambda1 = Math.max(0, (trace + disc) * 0.5);
+  const lambda2 = Math.max(0, (trace - disc) * 0.5);
+  const majorSpread = Math.sqrt(lambda1);
+  const minorSpread = Math.sqrt(lambda2);
+
+  if (
+    activeCells < SUFFICIENCY_MIN_ACTIVE_CELLS ||
+    majorSpread < SUFFICIENCY_MIN_MAJOR_SPREAD
+  ) {
+    return {
+      passed: false,
+      reason: "too-sparse",
+      activeCells,
+      totalCells,
+      majorSpread,
+      minorSpread,
+      drawingSpanMs,
+    };
+  }
+
+  if (minorSpread < SUFFICIENCY_MIN_MINOR_SPREAD) {
+    return {
+      passed: false,
+      reason: "too-linear",
+      activeCells,
+      totalCells,
+      majorSpread,
+      minorSpread,
+      drawingSpanMs,
+    };
+  }
+
+  if (drawingSpanMs < MIN_DRAWING_SPAN_MS) {
+    return {
+      passed: false,
+      reason: "too-fast",
+      activeCells,
+      totalCells,
+      majorSpread,
+      minorSpread,
+      drawingSpanMs,
+    };
+  }
+
+  return {
+    passed: true,
+    reason: "ok",
+    activeCells,
+    totalCells,
+    majorSpread,
+    minorSpread,
+    drawingSpanMs,
+  };
+}
+
 export interface QuadtreeNode {
   id: number;
   depth: number;

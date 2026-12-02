@@ -103,6 +103,8 @@ export interface ZFoldSceneHandle {
   setPaperDisplayTransform: (scale: number, offsetY: number) => void;
   /** Resets the 3D scene & texture back to a fresh blank floating Z-fold letter */
   resetToFreshFolded: () => void;
+  /** Reverts a just-launched envelope back to `awaiting-swipe` if server busy lock rejected the race */
+  revertLaunchToAwaitingSwipe: () => void;
   /** Starts an interactive pull-up-to-refold gesture from the flat state */
   beginRefoldPull: () => void;
   /** Updates interactive pull-up distance in pixels (positive = pulling up) */
@@ -119,6 +121,8 @@ interface ZFoldLetterSceneProps {
   dateStamp: string;
   targetBoxRect: TargetPaperRect | null;
   onModeChange: (mode: LetterSceneMode) => void;
+  /** Temporarily locks swipe-up launch while another visitor's light flow is active */
+  isSwipeLocked?: boolean;
   /** On-demand 3D hollow black-crayon landmark renderer during 0% -> 80% unfold */
   onRenderLandmarksFrame?: (
     elapsedSec: number,
@@ -617,7 +621,13 @@ export const ZFoldLetterScene = forwardRef<
   ZFoldSceneHandle,
   ZFoldLetterSceneProps
 >(function ZFoldLetterScene(
-  { dateStamp, targetBoxRect, onModeChange, onRenderLandmarksFrame },
+  {
+    dateStamp,
+    targetBoxRect,
+    onModeChange,
+    isSwipeLocked = false,
+    onRenderLandmarksFrame,
+  },
   ref
 ) {
   const router = useRouter();
@@ -640,6 +650,23 @@ export const ZFoldLetterScene = forwardRef<
   useEffect(() => {
     onModeChangeRef.current = onModeChange;
   }, [onModeChange]);
+
+  const isSwipeLockedRef = useRef<boolean>(isSwipeLocked);
+  useEffect(() => {
+    isSwipeLockedRef.current = isSwipeLocked;
+    if (isSwipeLocked) {
+      const st = stateRef.current;
+      if (st.isSendingSequence && st.sendSubPhase === "awaiting-swipe" && st.swipePointerActive) {
+        st.swipePointerActive = false;
+        st.swipeDragPx = 0;
+        st.swipeDragX = 0;
+        st.swipeVelocityY = 0;
+        st.targetedMailbox = null;
+        setIsSwipeDragging(false);
+        st.onSwipeProgress?.(0, null);
+      }
+    }
+  }, [isSwipeLocked]);
 
   const onRenderLandmarksFrameRef = useRef(onRenderLandmarksFrame);
   useEffect(() => {
@@ -949,6 +976,24 @@ export const ZFoldLetterScene = forwardRef<
         const st = stateRef.current;
         st.paperDisplayScale = scale;
         st.paperDisplayOffsetY = offsetY;
+      },
+      revertLaunchToAwaitingSwipe: () => {
+        const st = stateRef.current;
+        if (!st.isSendingSequence) return;
+        st.sendSubPhase = "awaiting-swipe";
+        st.sendCompleteFired = false;
+        st.launchImpactSparkleFired = false;
+        st.swipePointerActive = false;
+        st.swipeDragPx = 0;
+        st.swipeDragX = 0;
+        st.swipeVelocityY = 0;
+        st.swipeVisualOffset = 0;
+        st.swipeVisualOffsetX = 0;
+        st.swipeVisualRotZ = 0;
+        st.targetedMailbox = null;
+        setIsSwipeDragging(false);
+        setIsAwaitingSwipe(true);
+        st.onSwipeProgress?.(0, null);
       },
       resetToFreshFolded: () => {
         const st = stateRef.current;
@@ -2530,7 +2575,7 @@ export const ZFoldLetterScene = forwardRef<
 
       // Branch 1: Interactive Directional Swipe-Up to Send sealed envelope to Mailbox 1..5
       if (st.isSendingSequence) {
-        if (st.sendSubPhase !== "awaiting-swipe") return;
+        if (st.sendSubPhase !== "awaiting-swipe" || isSwipeLockedRef.current) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         st.swipePointerActive = true;
         st.swipeStartX = e.clientX;
@@ -2674,7 +2719,11 @@ export const ZFoldLetterScene = forwardRef<
           effectivePull >= SWIPE_LAUNCH_THRESHOLD_PX ||
           (st.swipeDragPx >= 32 && st.swipeVelocityY >= 0.4);
 
-        if (shouldLaunch && st.sendSubPhase === "awaiting-swipe") {
+        if (
+          shouldLaunch &&
+          st.sendSubPhase === "awaiting-swipe" &&
+          !isSwipeLockedRef.current
+        ) {
           const fallbackTarget = resolveTargetedMailbox(
             st.swipeStartX,
             st.swipeStartY,

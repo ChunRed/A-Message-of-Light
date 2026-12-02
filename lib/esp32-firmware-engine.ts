@@ -18,7 +18,7 @@ import type { MailboxNumber } from "@/lib/image-library-api";
  */
 
 export const NUM_CHANNELS = 30;
-export const STREAM_PASS_COUNT = 3;
+export const STREAM_PASS_COUNT = 1;
 
 /** Duration (ms) for one full 30-sample pattern to travel across all 30 LEDs */
 export const PASS_DURATION_MS = 3900;
@@ -236,14 +236,13 @@ export function esp32LoopTick(
   state.streamLayerMix = maxStreamSeen;
   state.breathLayerMix = breathFade;
 
-  if (elapsedMs < PASS_STRIDE_MS) {
-    state.currentPassNumber = 1;
-  } else if (elapsedMs < PASS_STRIDE_MS * 2) {
-    state.currentPassNumber = 2;
-  } else if (elapsedMs < ALL_PASSES_END_MS) {
-    state.currentPassNumber = 3;
+  if (elapsedMs < ALL_PASSES_END_MS) {
+    state.currentPassNumber = Math.min(
+      STREAM_PASS_COUNT,
+      Math.floor(elapsedMs / PASS_STRIDE_MS) + 1
+    );
   } else {
-    state.currentPassNumber = 4;
+    state.currentPassNumber = STREAM_PASS_COUNT + 1;
   }
 }
 

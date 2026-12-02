@@ -22,6 +22,7 @@ import {
   esp32Trigger,
   generateArduinoEsp32Code,
   NUM_CHANNELS,
+  STREAM_PASS_COUNT,
 } from "@/lib/esp32-firmware-engine";
 import {
   emitClientLightMessageWithAck,
@@ -82,7 +83,7 @@ export function Esp32LightTestConsole() {
   const [selectedMailbox, setSelectedMailbox] = useState<MailboxNumber>(3);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("elevation");
   const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [statusLabel, setStatusLabel] = useState<string>("待機中（按下觸發開始 3 次燈流）");
+  const [statusLabel, setStatusLabel] = useState<string>("待機中（按下觸發開始光訊燈流）");
   const [showCppCode, setShowCppCode] = useState<boolean>(false);
   const [copiedType, setCopiedType] = useState<"none" | "ino" | "json">("none");
   const [socketStatus, setSocketStatus] = useState<LightSocketStatus>("disconnected");
@@ -162,13 +163,13 @@ export function Esp32LightTestConsole() {
     esp32LoadPacket(fwRef.current, payload.ledValues, selectedMailbox);
     esp32Trigger(fwRef.current, performance.now());
     setIsRunning(true);
-    setStatusLabel("燈流第 1 / 3 輪流動中⋯");
+    setStatusLabel("30-CH 光訊燈流流動中⋯");
   }, [payload.ledValues, selectedMailbox]);
 
   const handleStop = useCallback(() => {
     esp32Stop(fwRef.current);
     setIsRunning(false);
-    setStatusLabel("待機中（按下觸發開始 3 次燈流）");
+    setStatusLabel("待機中（按下觸發開始光訊燈流）");
   }, []);
 
   const handleLoadRandomDemo = useCallback(() => {
@@ -299,19 +300,22 @@ export function Esp32LightTestConsole() {
 
       // Update lightweight UI telemetry only when status changes
       let uiKey = "standby";
-      let nextStatus = "待機中（按下觸發開始 3 次燈流）";
+      let nextStatus = "待機中（按下觸發開始光訊燈流）";
       if (fw.active) {
-        if (fw.currentPassNumber <= 3 && fw.breathLayerMix > 0.01) {
+        if (fw.currentPassNumber <= STREAM_PASS_COUNT && fw.breathLayerMix > 0.01) {
           uiKey = `overlap-${fw.currentPassNumber}`;
-          nextStatus = `燈流第 3 / 3 輪尾段 × 郵筒 #${fw.targetMailbox} 呼吸燈無縫重疊交接`;
-        } else if (fw.currentPassNumber <= 3) {
+          nextStatus = `光訊燈流尾段 × 郵筒 #${fw.targetMailbox} 呼吸燈無縫交接`;
+        } else if (fw.currentPassNumber <= STREAM_PASS_COUNT) {
           uiKey = `pass-${fw.currentPassNumber}`;
-          nextStatus = `30-CH 原始畫作燈流第 ${fw.currentPassNumber} / 3 輪流過中`;
+          nextStatus =
+            STREAM_PASS_COUNT > 1
+              ? `30-CH 原始畫作燈流第 ${fw.currentPassNumber} / ${STREAM_PASS_COUNT} 輪流過中`
+              : "30-CH 原始畫作光訊燈流流過中";
         } else {
           uiKey = `breath-${fw.targetMailbox}`;
           nextStatus = `橘色郵筒 #${fw.targetMailbox}（CH.${String(
             fw.targetChannelIdx + 1
-          ).padStart(2, "0")}）持續呼吸閃爍中`;
+          ).padStart(2, "0")}）呼吸燈亮起中`;
         }
       }
       if (uiKey !== lastUiStateKey) {
@@ -680,7 +684,7 @@ export function Esp32LightTestConsole() {
                 className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#FB923C] px-5 py-2.5 text-sm font-medium tracking-[0.14em] text-[#090A0D] shadow-[0_0_24px_rgba(251,146,60,0.34)] transition-all hover:bg-[#FDBA74] active:scale-[0.98]"
               >
                 <span aria-hidden="true">▶</span>
-                <span>{isRunning ? "重新觸發 3 次燈流" : "觸發燈光測試"}</span>
+                <span>{isRunning ? "重新觸發光訊燈流" : "觸發燈光測試"}</span>
               </button>
 
               <button
@@ -739,7 +743,7 @@ export function Esp32LightTestConsole() {
 
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between text-[11px] tracking-[0.12em] text-white/60">
-                <span>選擇目標橘色郵筒（3 次燈流後持續呼吸閃爍）</span>
+                <span>選擇目標橘色郵筒（光流後呼吸 6 秒）</span>
                 <span className="font-mono text-[#FDBA74]">
                   CH.{String(targetChannelNum).padStart(2, "0")}
                 </span>

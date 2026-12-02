@@ -14,6 +14,10 @@ interface SwipeUpSendGuideProps {
   isLaunching: boolean;
   /** The chosen mailbox once launched */
   launchedMailbox: MailboxNumber | null;
+  /** True when another user's light message is currently playing on the installation */
+  isLightChannelBusy?: boolean;
+  /** Remaining wait seconds before swipe-up unlocks */
+  busyRemainingSec?: number;
   /** Reports exact screen center coords of the 5 top mailboxes for 3D flight targeting */
   onTargetsMeasured: (targets: MailboxTargetScreenPoint[]) => void;
 }
@@ -31,6 +35,8 @@ export function SwipeUpSendGuide({
   targetedMailbox,
   isLaunching,
   launchedMailbox,
+  isLightChannelBusy = false,
+  busyRemainingSec = 0,
   onTargetsMeasured,
 }: SwipeUpSendGuideProps) {
   const arrowCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -208,7 +214,9 @@ export function SwipeUpSendGuide({
   }, []);
 
   const activeMailbox = isLaunching ? launchedMailbox : targetedMailbox;
-  const isReadyToRelease = swipeProgress >= 0.92 && targetedMailbox !== null;
+  const isReadyToRelease =
+    !isLightChannelBusy && swipeProgress >= 0.92 && targetedMailbox !== null;
+  const isWaitingForLight = isLightChannelBusy && !isLaunching;
 
   return (
     <div
@@ -223,8 +231,9 @@ export function SwipeUpSendGuide({
           className="grid w-full grid-cols-5 items-start gap-2 sm:gap-3"
         >
           {MAILBOX_NUMBERS.map((num, idx) => {
-            const isTargeted = activeMailbox === num;
+            const isTargeted = !isWaitingForLight && activeMailbox === num;
             const isDimmed =
+              isWaitingForLight ||
               (isLaunching && launchedMailbox !== num) ||
               (!isLaunching && activeMailbox !== null && activeMailbox !== num);
             const archY = ARCH_OFFSETS_PX[idx] ?? 0;
@@ -305,30 +314,47 @@ export function SwipeUpSendGuide({
             isLaunching ? "opacity-80" : "opacity-100"
           }`}
         >
-          {!isLaunching && (
+          {!isLaunching && !isWaitingForLight && (
             <canvas ref={arrowCanvasRef} aria-hidden="true" className="-mb-1" />
+          )}
+          {isWaitingForLight && (
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#F3D98B]/45 bg-[#121216]/90 px-3.5 py-1 font-mono text-[10.5px] tracking-[0.16em] text-[#F3D98B]">
+              <span
+                aria-hidden="true"
+                className="animate-dot-pulse inline-block h-1.5 w-1.5 rounded-full bg-[#F3D98B]"
+              />
+              <span>
+                約 {Math.max(1, busyRemainingSec)} 秒後即可滑出
+              </span>
+            </div>
           )}
           <p
             className={`text-sm font-normal tracking-[0.22em] transition-colors duration-200 sm:text-[15px] ${
-              isTargetedHighlight(activeMailbox, isReadyToRelease, isLaunching)
-                ? "text-[#F3D98B]"
-                : "text-[#FAF9F6]"
+              isWaitingForLight
+                ? "text-[#FAF9F6]"
+                : isTargetedHighlight(activeMailbox, isReadyToRelease, isLaunching)
+                  ? "text-[#F3D98B]"
+                  : "text-[#FAF9F6]"
             }`}
           >
             {isLaunching && launchedMailbox !== null
               ? `光訊正飛往 ${launchedMailbox} 號郵筒⋯`
-              : isReadyToRelease && targetedMailbox !== null
-                ? `放開寄往 ${targetedMailbox} 號郵筒`
-                : targetedMailbox !== null
-                  ? `朝 ${targetedMailbox} 號郵筒方向滑動`
-                  : "向想投遞的郵筒方向滑動寄出"}
+              : isWaitingForLight
+                ? "有另一則光的訊息正在旅途中⋯"
+                : isReadyToRelease && targetedMailbox !== null
+                  ? `放開寄往 ${targetedMailbox} 號郵筒`
+                  : targetedMailbox !== null
+                    ? `朝 ${targetedMailbox} 號郵筒方向滑動`
+                    : "向想投遞的郵筒方向滑動寄出"}
           </p>
           <span className="mt-1 font-mono text-[9.5px] tracking-[0.22em] text-[#F3D98B]/75">
             {isLaunching && launchedMailbox !== null
               ? `LAUNCHING TO POST #${launchedMailbox}`
-              : targetedMailbox !== null
-                ? `SWIPE UP TO SEND · POST #${targetedMailbox}`
-                : "SWIPE TOWARD MAILBOX 01–05"}
+              : isWaitingForLight
+                ? "LIGHT IN TRANSIT · PLEASE WAIT"
+                : targetedMailbox !== null
+                  ? `SWIPE UP TO SEND · POST #${targetedMailbox}`
+                  : "SWIPE TOWARD MAILBOX 01–05"}
           </span>
         </div>
       </div>
@@ -341,14 +367,22 @@ export function SwipeUpSendGuide({
       >
         <div className="relative h-[5px] w-44 overflow-hidden rounded-full border border-[#FAF9F6]/30 bg-[#FAF9F6]/10">
           <div
-            className="h-full bg-[#F3D98B] transition-[width] duration-75"
-            style={{ width: `${Math.round(swipeProgress * 100)}%` }}
+            className={`h-full transition-[width] duration-75 ${
+              isWaitingForLight ? "bg-[#F3D98B]/40" : "bg-[#F3D98B]"
+            }`}
+            style={{
+              width: `${
+                isWaitingForLight ? 100 : Math.round(swipeProgress * 100)
+              }%`,
+            }}
           />
         </div>
         <p className="text-center text-xs font-light tracking-[0.16em] text-[#FAF9F6]/75">
-          {targetedMailbox !== null
-            ? `放開信封，讓光訊飛往 ${targetedMailbox} 號郵筒`
-            : "按住信封往上方 1–5 號郵筒方向滑動，即可投遞"}
+          {isWaitingForLight
+            ? "請先抬頭欣賞牆上的光流，結束後即可再次向上滑出信封"
+            : targetedMailbox !== null
+              ? `放開信封，讓光訊飛往 ${targetedMailbox} 號郵筒`
+              : "按住信封往上方 1–5 號郵筒方向滑動，即可投遞"}
         </p>
       </div>
     </div>

@@ -19,18 +19,68 @@ export interface ClientMsgPayload {
 
 export interface ClientMsgAckResult {
   ok: boolean;
-  mailbox?: number;
+  busy?: boolean;
+  remainingMs?: number;
+  mailbox?: number | null;
+  durationMs?: number;
   error?: string;
+}
+
+export interface LightChannelBusyState {
+  busy: boolean;
+  /** Remaining ms reported at last server update */
+  remainingMs: number;
+  /** Client-local Date.now() epoch when the lock expires (0 when idle) */
+  busyUntilClientMs: number;
+  mailbox: number | null;
+  durationMs: number;
+}
+
+interface RawServerLightStatus {
+  busy?: boolean;
+  remainingMs?: number;
+  mailbox?: number | null;
+  durationMs?: number;
 }
 
 let sharedSocket: Socket | null = null;
 let currentStatus: LightSocketStatus = "disconnected";
+let currentBusyState: LightChannelBusyState = {
+  busy: false,
+  remainingMs: 0,
+  busyUntilClientMs: 0,
+  mailbox: null,
+  durationMs: 13200,
+};
+
 const statusListeners = new Set<(status: LightSocketStatus) => void>();
+const busyListeners = new Set<(state: LightChannelBusyState) => void>();
 
 function notifyStatus(next: LightSocketStatus): void {
   if (currentStatus === next) return;
   currentStatus = next;
   for (const listener of statusListeners) {
+    listener(next);
+  }
+}
+
+function applyServerBusyStatus(raw?: RawServerLightStatus | null): void {
+  const remainingMs = Math.max(0, Math.round(Number(raw?.remainingMs ?? 0)));
+  const busy = Boolean(raw?.busy) && remainingMs > 0;
+  const durationMs =
+    typeof raw?.durationMs === "number" && raw.durationMs > 0
+      ? raw.durationMs
+      : currentBusyState.durationMs;
+  const next: LightChannelBusyState = {
+    busy,
+    remainingMs,
+    busyUntilClientMs: busy ? Date.now() + remainingMs : 0,
+    mailbox:
+      busy && typeof raw?.mailbox === "number" ? raw.mailbox : null,
+    durationMs,
+  };
+  currentBusyState = next;
+  for (const listener of busyListeners) {
     listener(next);
   }
 }
@@ -57,6 +107,9 @@ function getOrCreateSocket(): Socket | null {
 
     socket.on("connect", () => {
       notifyStatus("connected");
+      socket.emit("get-light-status", (status?: RawServerLightStatus) => {
+        if (status) applyServerBusyStatus(status);
+      });
     });
     socket.on("disconnect", () => {
       notifyStatus("disconnected");
@@ -66,6 +119,9 @@ function getOrCreateSocket(): Socket | null {
     });
     socket.io.on("reconnect_attempt", () => {
       notifyStatus("connecting");
+    });
+    socket.on("light-status", (status?: RawServerLightStatus) => {
+      applyServerBusyStatus(status);
     });
 
     sharedSocket = socket;
@@ -92,6 +148,32 @@ export function subscribeLightSocketStatus(
 }
 
 /**
+ * Subscribes to server-broadcasted global light channel busy/idle state.
+ */
+export function subscribeLightChannelBusyStatus(
+  listener: (state: LightChannelBusyState) => void
+): () => void {
+  busyListeners.add(listener);
+  const socket = getOrCreateSocket();
+  if (socket?.connected) {
+    socket.emit("get-light-status", (status?: RawServerLightStatus) => {
+      if (status) applyServerBusyStatus(status);
+    });
+  }
+  // Emit current snapshot (refreshing remainingMs against Date.now())
+  const rem = Math.max(0, currentBusyState.busyUntilClientMs - Date.now());
+  listener({
+    ...currentBusyState,
+    busy: currentBusyState.busy && rem > 0,
+    remainingMs: rem,
+  });
+
+  return () => {
+    busyListeners.delete(listener);
+  };
+}
+
+/**
  * Quietly pre-warms the Socket.IO connection so swipe-up dispatch has minimal latency.
  */
 export function prewarmLightSocket(): void {
@@ -99,6 +181,10 @@ export function prewarmLightSocket(): void {
   if (socket && !socket.connected) {
     notifyStatus("connecting");
     socket.connect();
+  } else if (socket?.connected) {
+    socket.emit("get-light-status", (status?: RawServerLightStatus) => {
+      if (status) applyServerBusyStatus(status);
+    });
   }
 }
 
@@ -126,12 +212,12 @@ export function emitClientLightMessage(
 
 /**
  * Emits `client-msg` and awaits the server's Socket.IO acknowledgement confirming
- * that the message was validated and relayed to `esp-msg`.
+ * that the message acquired the global light lock and was relayed to `esp-msg`.
  */
 export function emitClientLightMessageWithAck(
   ledValues: number[],
   mailbox: MailboxNumber,
-  timeoutMs = 8000
+  timeoutMs = 5000
 ): Promise<ClientMsgAckResult> {
   const socket = getOrCreateSocket();
   if (!socket) {
@@ -164,6 +250,13 @@ export function emitClientLightMessageWithAck(
       settled = true;
       window.clearTimeout(timer);
       if (ack && typeof ack.ok === "boolean") {
+        if (!ack.ok && ack.busy) {
+          applyServerBusyStatus({
+            busy: true,
+            remainingMs: ack.remainingMs ?? 5000,
+            mailbox: ack.mailbox ?? null,
+          });
+        }
         resolve(ack);
       } else {
         resolve({ ok: true, mailbox });
